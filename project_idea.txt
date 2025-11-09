@@ -1,0 +1,196 @@
+From→To Amenities — Mini Project
+
+A small web app that takes an origin and destination (like Google Maps), draws the route on a map and shows surrounding amenities (restaurants, cafes, gas stations, ATMs, etc.) using only free APIs. Backend in Python (FastAPI), frontend uses Tabler UI (CDN) and Leaflet (CDN). Overpass (OpenStreetMap) used for POIs, Nominatim for geocoding, OSRM for routing.
+
+Features
+
+Input origin and destination addresses
+
+Geocode addresses with Nominatim
+
+Get route from OSRM public API
+
+Sample points along the route and query Overpass for amenities near those points
+
+Show route and POIs on a Leaflet map, grouped by amenity type
+
+Responsive UI using Tabler CSS CDN
+
+Project structure
+from-to-amenities/
+├─ app.py                 # FastAPI backend
+├─ requirements.txt
+├─ static/
+│  ├─ app.js              # frontend JS
+├─ templates/
+│  ├─ index.html          # main HTML (Tabler + Leaflet via CDN)
+└─ README.md
+requirements.txt
+fastapi
+uvicorn[standard]
+httpx
+geopy
+python-multipart
+Jinja2
+app.py (FastAPI backend)
+from fastapi import FastAPI, Request, Form
+                resp = await client.post(OVERPASS_URL, data=q)
+                if resp.status_code != 200:
+                    continue
+                js = resp.json()
+                for el in js.get('elements', []):
+                    # identify by (type,id)
+                    key = (el.get('type'), el.get('id'))
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    tags = el.get('tags') or {}
+                    amen = tags.get('amenity')
+                    name = tags.get('name', '')
+                    if el.get('type') == 'node':
+                        plat = el.get('lat')
+                        plon = el.get('lon')
+                    else:
+                        # way: use center
+                        center = el.get('center') or {}
+                        plat = center.get('lat')
+                        plon = center.get('lon')
+                    entry = {
+                        'id': el.get('id'),
+                        'type': amen,
+                        'name': name,
+                        'lat': plat,
+                        'lon': plon,
+                        'tags': tags
+                    }
+                    amenities.setdefault(amen, []).append(entry)
+            except Exception:
+                continue
+
+
+    return {
+        'origin': {'lat': o_lat, 'lon': o_lon},
+        'destination': {'lat': d_lat, 'lon': d_lon},
+        'route_geojson': {
+            'type': 'Feature',
+            'geometry': {
+                'type': 'LineString',
+                'coordinates': coords
+            }
+        },
+        'amenities': amenities
+    }
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=8000)
+templates/index.html
+<!doctype html>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>From→To Amenities</title>
+    <!-- Tabler CSS (CDN) -->
+    <link href="https://cdn.jsdelivr.net/npm/@tabler/core@2.12.0/dist/css/tabler.min.css" rel="stylesheet">
+    <!-- Leaflet CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <style>
+      #map { height: 70vh; }
+      .amenity-list { max-height: 25vh; overflow: auto; }
+    </style>
+  </head>
+  <body class="antialiased">
+    <div class="page">
+      <div class="container-xl py-4">
+        <div class="row g-2">
+          <div class="col-12">
+            <div class="card">
+              <div class="card-body d-flex gap-2 align-items-center">
+                <form id="routeForm" class="row gx-2 gy-0 align-items-center" style="width:100%">
+                  <div class="col-md-4">
+                    <input type="text" id="origin" name="origin" class="form-control" placeholder="Origin address" required>
+                  </div>
+                  <div class="col-md-4">
+                    <input type="text" id="destination" name="destination" class="form-control" placeholder="Destination address" required>
+                  </div>
+                  <div class="col-md-2">
+                    <input type="number" id="radius" name="radius" class="form-control" placeholder="Radius (m)" value="300">
+                  </div>
+                  <div class="col-md-2">
+                    <button class="btn btn-primary w-100" type="submit">Find route & amenities</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
+
+
+          <div class="col-8">
+            <div class="card">
+              <div class="card-body p-0">
+                <div id="map"></div>
+              </div>
+            </div>
+          </div>
+
+
+          <div class="col-4">
+            <div class="card">
+              <div class="card-header">
+                <h3 class="card-title">Nearby amenities</h3>
+              </div>
+              <div class="card-body amenity-list" id="amenitiesList">
+                <p class="text-muted">No results yet. Submit a route.</p>
+              </div>
+            </div>
+          </div>
+
+
+        </div>
+      </div>
+    </div>
+
+
+    <!-- Leaflet JS -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <!-- Tabler JS (optional) -->
+    <script src="https://cdn.jsdelivr.net/npm/@tabler/core@2.12.0/dist/js/tabler.min.js"></script>
+    <script src="/static/app.js"></script>
+  </body>
+</html>
+static/app.js
+const map = L.map('map').setView([20.5937,78.9629], 5); // India center default
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution: '© OpenStreetMap'
+}).addTo(map);
+
+
+let routeLayer = null;
+let amenityLayers = {};
+
+
+function clearResults(){
+    if(routeLayer){ map.removeLayer(routeLayer); routeLayer = null; }
+    for(const k in amenityLayers){
+        map.removeLayer(amenityLayers[k]);
+    }
+    amenityLayers = {};
+    document.getElementById('amenitiesList').innerHTML = '<p class="text-muted">No results yet. Submit a route.</p>';
+}
+
+
+async function submitForm(e){
+    e.preventDefault();
+    const form = e.target;
+    const data = new FormData(form);
+    const origin = data.get('origin');
+    const destination = data.get('destination');
+    const radius = data.get('radius') || 300;
+    if(!origin || !destination) return;
+    clearResults();
+    const resp = await fetch('/api/route-and-amenities', {
+      
+
+Done — I created a complete mini project in the canvas called From-to-amenities-mini-project (FastAPI backend, Tabler UI + Leaflet frontend, uses Nominatim/OSRM/Overpass).
+
+Open the canvas (titled From-to-amenities-mini-project) to view all files and code: app.py, templates/index.html, static/app.js, requirements.txt and run instructions.
